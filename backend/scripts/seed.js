@@ -156,3 +156,4 @@ if (require.main === module) {
     .finally(() => mongoose.disconnect());
 }
 module.exports = seed;
+module.exports.catalog = catalog;

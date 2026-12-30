@@ -1,18 +1,24 @@
 # ShopKart
 
-ShopKart is a full-stack demo store for Indian shoppers. Browse the catalogue without signing in, save products, manage quantities and place a Razorpay test order. Each customer has a private wishlist, cart and order history.
+[**Open the live storefront**](https://shopkart-keerthan.vercel.app/) · [Mobile preview](docs/mobile.png) · [Integration tests](backend/tests/shop.test.js)
+
+ShopKart is a MERN e-commerce project built for a university lab. It covers product discovery, customer accounts, persistent carts, wishlists, inventory and Razorpay test orders.
+
+**The live site runs in guest mode.** Browse 16 products, search and filter the catalogue, open a product, save favourites and edit your cart. The demo keeps item IDs and quantities in browser cookies for 24 hours. Accounts, order history and payment are disabled on this deployment because the hosted MongoDB cluster is unavailable.
+
+**The full application** runs with MongoDB using the setup below. Each customer has a private wishlist, cart and order history. Checkout requires Razorpay test keys.
 
 ![ShopKart desktop storefront with audio promotion and the first five products](docs/storefront.png)
-
-[Mobile preview](docs/mobile.png) · [API integration tests](backend/tests/shop.test.js)
 
 ## Run locally
 
 Use Node.js 22.12+ and MongoDB Community Server 7 or later. The local command needs the `mongod` executable. If it is outside your PATH, put `MONGOD_BINARY=the_absolute_path_to_mongod` in `backend/.env.local`.
 
-From the repository root, run the API in one terminal.
+Clone the project and run the API in one terminal.
 
 ```sh
+git clone https://github.com/keerthan-saravanakumar/ShopKart.git
+cd ShopKart
 npm ci --prefix backend
 npm run local --prefix backend
 ```
@@ -30,7 +36,7 @@ Open [ShopKart](http://localhost:5173/products). The Vite development server and
 - Registration, search, cart and wishlist work without Razorpay. For payment, provide test keys in `backend/.env` and enable automatic capture on the test account. Use dummy customer and address data.
 - Local mode generates a session secret when none is configured. Set a private `JWT_SECRET` to keep sessions valid across restarts. Stop local services with Ctrl+C.
 
-## Try the shopping flow
+## Try the full shopping flow locally
 
 1. Search for **Aural**, open a product and return to the filtered list. Save a product while signed out, create an account and sign in. The wishlist should include that product.
 2. Add an item from the wishlist and change its quantity. The header count and subtotal update after the server accepts each change. The demo camera is unavailable, and the keyboard starts with two units.
@@ -74,7 +80,16 @@ Copy [backend/.env.example](backend/.env.example) to `backend/.env` and supply y
 
 Run `npm start --prefix backend` for the configured database. To add the 16 sample products to that database, explicitly run `npm run seed --prefix backend`. The seed command writes to `MONGO_URI`.
 
-For a hosted frontend, configure a same-site API and HTTPS with `NODE_ENV=production`. Route `/api` requests to Express with the prefix removed and use the SPA fallback for storefront URLs.
+## Deploy to Vercel
+
+Use the repository root and the **Other** framework preset. [vercel.json](vercel.json) installs both sets of dependencies, builds the Vite storefront and sends requests under `/api` to the [Express function](api/store.js). Product and order links work on direct navigation.
+
+1. Run `vercel link` and select the intended project. The frontend uses the same origin as the API.
+2. Without `MONGO_URI`, the Vercel function serves the [guest catalogue](backend/guest.js). It does not accept account, address or payment data.
+3. For full mode, configure a reachable MongoDB replica set with a dedicated ShopKart database. Set `MONGO_URI`, `JWT_SECRET`, `FRONTEND_URL` and the two Razorpay test variables in Vercel. Seed the intended database once if needed. A configured but unreachable database produces an error to avoid silently switching customers to guest carts.
+4. Run `vercel deploy --prod` after changing the code or environment. Check [API health](https://shopkart-keerthan.vercel.app/api/health) and test the catalogue and cart in a fresh browser session.
+
+The current release was deployed through the Vercel CLI. Automatic GitHub deployments are not connected.
 
 ## API overview
 

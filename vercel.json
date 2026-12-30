@@ -1,0 +1,9 @@
+{
+  "installCommand": "npm ci --prefix backend && npm ci --prefix frontend",
+  "buildCommand": "npm run build --prefix frontend",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/store" },
+    { "source": "/((?!api/|media/|fonts/).*)", "destination": "/index.html" }
+  ]
+}

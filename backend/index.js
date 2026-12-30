@@ -9,7 +9,16 @@ const app = express();
 const allowed = new Set(
   (process.env.FRONTEND_URL || "http://localhost:5173").split(",").map((url) => url.trim()),
 );
-if (process.env.NODE_ENV !== "production") {
+if (process.env.VERCEL) {
+  for (const domain of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+  ]) {
+    if (domain) allowed.add("https://" + domain);
+  }
+  allowed.add("https://shopkart-keerthan.vercel.app");
+} else if (process.env.NODE_ENV !== "production") {
   allowed.add("http://127.0.0.1:5173");
   allowed.add("http://localhost:4173");
   allowed.add("http://127.0.0.1:4173");
@@ -25,6 +34,23 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: "32kb" }));
 app.use(cookieParser());
+if (process.env.VERCEL && !process.env.MONGO_URI) {
+  app.use(require("./guest"));
+} else if (process.env.VERCEL) {
+  let connection;
+  app.use(async (_req, res, next) => {
+    if (!process.env.JWT_SECRET)
+      return res.status(503).json({ message: "Session configuration required." });
+    if (mongoose.connection.readyState === 1) return next();
+    connection ??= mongoose
+      .connect(process.env.MONGO_URI, { maxPoolSize: 5, serverSelectionTimeoutMS: 8000 })
+      .finally(() => {
+        connection = undefined;
+      });
+    await connection;
+    next();
+  });
+}
 app.get("/health", (_req, res) => {
   const connected = mongoose.connection.readyState === 1;
   res
@@ -41,12 +67,10 @@ app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   const status = error.status === 413 ? 413 : error.status === 400 ? 400 : 500;
   if (status === 500) console.error("Request failed", req.method, req.path, error.name);
-  res
-    .status(status)
-    .json({
-      success: false,
-      message: status === 500 ? "Service unavailable. Please try again." : "Invalid request body.",
-    });
+  res.status(status).json({
+    success: false,
+    message: status === 500 ? "Service unavailable. Please try again." : "Invalid request body.",
+  });
 });
 
 async function start() {

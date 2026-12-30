@@ -14,14 +14,23 @@ export default function Navbar() {
         </Link>
         <SearchBar />
         <nav aria-label="Account and shopping">
-          <NavLink to={customer ? "/home" : "/login"} aria-label={customer ? "My account" : "Sign in"}>
-            <Icon>person</Icon>
-            <span>{customer ? customer.fullName.split(" ")[0] : "Sign in"}</span>
-          </NavLink>
-          <NavLink to="/orders" aria-label="My orders">
-            <Icon>inventory_2</Icon>
-            <span>Orders</span>
-          </NavLink>
+          {customer?.preview ? (
+            <NavLink to="/home">
+              <Icon>person</Icon>
+              <span>Guest demo</span>
+            </NavLink>
+          ) : (
+            <>
+              <NavLink to={customer ? "/home" : "/login"} aria-label={customer ? "My account" : "Sign in"}>
+                <Icon>person</Icon>
+                <span>{customer ? customer.fullName.split(" ")[0] : "Sign in"}</span>
+              </NavLink>
+              <NavLink to="/orders" aria-label="My orders">
+                <Icon>inventory_2</Icon>
+                <span>Orders</span>
+              </NavLink>
+            </>
+          )}
           <NavLink to="/wishlist" aria-label="Wishlist">
             <Icon>favorite</Icon>
             <span>Wishlist</span>

@@ -40,7 +40,7 @@ export function Summary({ checkout = false, children }) {
 }
 
 export default function Cart() {
-  const { cart, cartItems, cartCount, busy, change } = useCart();
+  const { customer, cart, cartItems, cartCount, busy, change } = useCart();
   const limited = cartItems.some((line) => line.quantity > line.product.stock);
   return (
     <div className="wrap page">
@@ -113,7 +113,9 @@ export default function Cart() {
           </div>
           <Summary>
             {limited && <p className="error">Review unavailable items before checkout.</p>}
-            {limited || busy ? (
+            {customer?.preview ? (
+              <p>Guest demo · Your cart is saved for 24 hours. Checkout is unavailable.</p>
+            ) : limited || busy ? (
               <button className="btn" disabled>
                 Checkout
               </button>

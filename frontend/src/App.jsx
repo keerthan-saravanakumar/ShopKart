@@ -18,6 +18,14 @@ import OrderSuccess from "./pages/OrderSuccess";
 function Protected() {
   const { customer, checking, sessionError } = useCart();
   const location = useLocation();
+  if (customer?.preview && !["/wishlist", "/cart"].includes(location.pathname)) {
+    return (
+      <Empty title="Guest demo">
+        You can browse products, save favourites and manage your cart. Accounts and checkout are unavailable
+        in this demo.
+      </Empty>
+    );
+  }
   if (checking || sessionError)
     return <LoadState resource={{ error: sessionError, reload: () => window.location.reload() }} />;
   return customer ? (
