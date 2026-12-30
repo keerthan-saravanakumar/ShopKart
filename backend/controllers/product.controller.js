@@ -3,7 +3,10 @@ const Product = require("../models/product.model");
 
 async function createProduct(req, res) {
   const key = process.env.PRODUCT_WRITE_KEY;
-  if ((key && req.get("X-Product-Key") !== key) || (!key && process.env.NODE_ENV === "production")) {
+  if (
+    (key && req.get("X-Product-Key") !== key) ||
+    (!key && (process.env.VERCEL || process.env.NODE_ENV === "production"))
+  ) {
     return res.status(403).json({ success: false, message: "Product write access required." });
   }
   const { name, description, price, category, image, stock } = req.body || {};

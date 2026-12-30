@@ -2,6 +2,7 @@ require("dotenv").config({ quiet: true });
 
 const express = require("express");
 const mongoose = require("mongoose");
+const connectDatabase = require("./utils/connectDatabase");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const app = express();
@@ -34,28 +35,40 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: "32kb" }));
 app.use(cookieParser());
-if (process.env.VERCEL && !process.env.MONGO_URI) {
+if (process.env.VERCEL && !process.env.MONGO_URI && process.env.SHOPKART_GUEST_DEMO === "true") {
   app.use(require("./guest"));
 } else if (process.env.VERCEL) {
   let connection;
   app.use(async (_req, res, next) => {
-    if (!process.env.JWT_SECRET)
-      return res.status(503).json({ message: "Session configuration required." });
+    if (!process.env.MONGO_URI || !process.env.JWT_SECRET)
+      return res.status(503).json({ message: "Store configuration required." });
     if (mongoose.connection.readyState === 1) return next();
-    connection ??= mongoose
-      .connect(process.env.MONGO_URI, { maxPoolSize: 5, serverSelectionTimeoutMS: 8000 })
-      .finally(() => {
-        connection = undefined;
-      });
-    await connection;
+    connection ??= connectDatabase().finally(() => {
+      connection = undefined;
+    });
+    try {
+      await connection;
+    } catch (error) {
+      console.error("MongoDB connection failed", error.name, error.code);
+      return res.status(503).json({ message: "Database unavailable. Please try again shortly." });
+    }
     next();
   });
 }
-app.get("/health", (_req, res) => {
-  const connected = mongoose.connection.readyState === 1;
+app.get("/health", async (_req, res) => {
+  const connected =
+    mongoose.connection.readyState === 1 &&
+    (await mongoose.connection.db.command({ ping: 1 }).then(
+      () => true,
+      () => false,
+    ));
   res
     .status(connected ? 200 : 503)
-    .json({ success: connected, message: connected ? "ShopKart API is running" : "Database unavailable" });
+    .json({
+      success: connected,
+      mode: "database",
+      message: connected ? "ShopKart API is running" : "Database unavailable",
+    });
 });
 app.use("/customers", require("./routes/customer.routes"));
 app.use("/products", require("./routes/product.routes"));
@@ -75,7 +88,7 @@ app.use((error, req, res, next) => {
 
 async function start() {
   if (!process.env.MONGO_URI || !process.env.JWT_SECRET) throw new Error("Missing configuration");
-  await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10000 });
+  await connectDatabase();
   const port = process.env.PORT || 5000;
   return app.listen(port, () => console.log("ShopKart API listening on port " + port));
 }

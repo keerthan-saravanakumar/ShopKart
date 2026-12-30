@@ -112,6 +112,12 @@ function capture(order) {
   };
 }
 
+test("health reports database mode after a successful MongoDB ping", async () => {
+  const health = await request("/health");
+  assert.equal(health.success, true);
+  assert.equal(health.mode, "database");
+});
+
 test("protected routes, invalid credentials, duplicate accounts, password rotation and logout", async () => {
   await request("/customers/me", 401);
   await request("/orders", 401);

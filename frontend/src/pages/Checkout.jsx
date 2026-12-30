@@ -54,7 +54,11 @@ export default function Checkout() {
         order_id: razorpayOrderId,
         name: "ShopKart",
         description: "ShopKart test order",
-        prefill: { name: shippingAddress.fullName, contact: shippingAddress.phone, email: customer.email },
+        prefill: {
+          name: shippingAddress.fullName.trim(),
+          contact: "+91" + shippingAddress.phone.trim(),
+          email: customer.email,
+        },
         theme: { color: "#07353b" },
         handler: async (response) => {
           try {

@@ -145,8 +145,7 @@ async function seed() {
 
 if (require.main === module) {
   require("dotenv").config({ quiet: true });
-  mongoose
-    .connect(process.env.MONGO_URI)
+  require("../utils/connectDatabase")()
     .then(seed)
     .then(() => console.log("Sample products ready."))
     .catch((error) => {

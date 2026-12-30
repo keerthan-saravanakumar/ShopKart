@@ -4,9 +4,9 @@
 
 ShopKart is a MERN e-commerce project built for a university lab. It covers product discovery, customer accounts, persistent carts, wishlists, inventory and Razorpay test orders.
 
-**The live site runs in guest mode.** Browse 16 products, search and filter the catalogue, open a product, save favourites and edit your cart. The demo keeps item IDs and quantities in browser cookies for 24 hours. Accounts, order history and payment are disabled on this deployment because the hosted MongoDB cluster is unavailable.
+**The live storefront uses MongoDB Atlas.** Browse 16 products, register an account, save favourites and manage your cart. Sign back in to see your saved items and order history. Vercel serves the React frontend and Express API on the same domain.
 
-**The full application** runs with MongoDB using the setup below. Each customer has a private wishlist, cart and order history. Checkout requires Razorpay test keys.
+**Checkout uses Razorpay test mode.** No real money changes hands and no goods ship. Use a unique demo password and fictional contact and address details. Do not enter real payment information.
 
 ![ShopKart desktop storefront with audio promotion and the first five products](docs/storefront.png)
 
@@ -36,7 +36,7 @@ Open [ShopKart](http://localhost:5173/products). The Vite development server and
 - Registration, search, cart and wishlist work without Razorpay. For payment, provide test keys in `backend/.env` and enable automatic capture on the test account. Use dummy customer and address data.
 - Local mode generates a session secret when none is configured. Set a private `JWT_SECRET` to keep sessions valid across restarts. Stop local services with Ctrl+C.
 
-## Try the full shopping flow locally
+## Try the shopping flow online or locally
 
 1. Search for **Aural**, open a product and return to the filtered list. Save a product while signed out, create an account and sign in. The wishlist should include that product.
 2. Add an item from the wishlist and change its quantity. The header count and subtotal update after the server accepts each change. The demo camera is unavailable, and the keyboard starts with two units.
@@ -64,6 +64,10 @@ npm run build --prefix frontend
 
 The Node test runner creates a uniquely named temporary database on the local replica set and removes it afterward. Tests use real Express routes, cookies and MongoDB transactions. A simulated Razorpay provider covers invalid signatures, payment retries and two buyers competing for the last unit. These tests never use the hosted database or send requests to a payment account.
 
+### Live checkout smoke test
+
+Use a disposable demo account with fictional details. Add an available item to the cart and open checkout. Verify the **Test Mode** ribbon before proceeding. Select Netbanking, choose an available bank and select **Success** on Razorpay’s demo bank page. Check that the order appears under My orders, the purchased quantity leaves the cart and a refresh preserves the order. If the bank simulator is unavailable, leave the payment pending and check its status from the order page.
+
 ## Configure an existing database
 
 Copy [backend/.env.example](backend/.env.example) to `backend/.env` and supply your own values. Keep both environment files private.
@@ -71,6 +75,7 @@ Copy [backend/.env.example](backend/.env.example) to `backend/.env` and supply y
 | Variable | Purpose |
 | --- | --- |
 | `MONGO_URI` | MongoDB connection string. Checkout needs a replica set or sharded cluster. |
+| `MONGO_DNS_SERVERS` | Optional local resolver override for networks where Node reports SRV lookup errors. Leave empty by default. Vercel uses its own resolver. |
 | `JWT_SECRET` | Long random session secret |
 | `PORT` | API port, default 5000 |
 | `FRONTEND_URL` | Comma-separated list of trusted storefront origins |
@@ -82,12 +87,14 @@ Run `npm start --prefix backend` for the configured database. To add the 16 samp
 
 ## Deploy to Vercel
 
-Use the repository root and the **Other** framework preset. [vercel.json](vercel.json) installs both sets of dependencies, builds the Vite storefront and sends requests under `/api` to the [Express function](api/store.js). Product and order links work on direct navigation.
+Use the repository root and the **Other** framework preset. [vercel.json](vercel.json) installs both sets of dependencies, builds the Vite storefront and sends requests under `/api` to the [Express function](api/store.js). The function runs in Mumbai (`bom1`) alongside the Atlas deployment. Product and order links work on direct navigation.
 
 1. Run `vercel link` and select the intended project. The frontend uses the same origin as the API.
-2. Without `MONGO_URI`, the Vercel function serves the [guest catalogue](backend/guest.js). It does not accept account, address or payment data.
-3. For full mode, configure a reachable MongoDB replica set with a dedicated ShopKart database. Set `MONGO_URI`, `JWT_SECRET`, `FRONTEND_URL` and the two Razorpay test variables in Vercel. Seed the intended database once if needed. A configured but unreachable database produces an error to avoid silently switching customers to guest carts.
-4. Run `vercel deploy --prod` after changing the code or environment. Check [API health](https://shopkart-keerthan.vercel.app/api/health) and test the catalogue and cart in a fresh browser session.
+2. Create a dedicated MongoDB Atlas database and grant the application user `readWrite` on that database only. Configure Atlas network access for the deployment. Include the database name in the connection string and use TLS.
+3. Set `MONGO_URI`, `JWT_SECRET`, `FRONTEND_URL` and the two Razorpay test variables for the production environment in Vercel. Store credentials as secrets. Seed the intended database once if needed.
+4. Run `vercel deploy --prod` after changing the code or environment. [API health](https://shopkart-keerthan.vercel.app/api/health) should report `success: true` and `mode: "database"` after a MongoDB ping. Test the catalogue and cart in a fresh browser session.
+
+Missing database credentials or a connection failure return HTTP 503. For a separate catalogue-only preview, explicitly set `SHOPKART_GUEST_DEMO=true` and omit `MONGO_URI`. That mode stores cart and wishlist selections in cookies for 24 hours and disables accounts, payments and orders.
 
 The current release was deployed through the Vercel CLI. Automatic GitHub deployments are not connected.
 
