@@ -1,107 +1,195 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import Navbar from "../components/Navbar";
-import api from "../services/api";
 import { useCart } from "../context/CartContext";
-
-const initialAddress = { fullName: "", phone: "", addressLine1: "", city: "", state: "", pincode: "" };
-const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+import api, { errorText } from "../services/api";
+import { Icon, LoadState, Empty, money } from "../components/UI";
+import { Summary } from "./Cart";
 
 function loadRazorpay() {
-  return new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const existing = document.querySelector('script[data-razorpay="checkout"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(true), { once: true });
-      existing.addEventListener("error", () => resolve(false), { once: true });
-      return;
-    }
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const timeout = setTimeout(fail, 15000);
+    function fail() {
+      clearTimeout(timeout);
+      script.remove();
+      reject(new Error("Couldn’t load Razorpay. Check your connection and try again."));
+    }
+    script.onload = () => {
+      clearTimeout(timeout);
+      if (window.Razorpay) resolve();
+      else fail();
+    };
+    script.onerror = fail;
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.dataset.razorpay = "checkout";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
+    document.head.appendChild(script);
   });
 }
 
 export default function Checkout() {
+  const { customer, cart, saved, cartItems, subtotal } = useCart();
   const navigate = useNavigate();
-  const { cartItems, cartLoading, cartError, subtotal, cartCount, clearCartState, refreshCart } = useCart();
-  const [address, setAddress] = useState(initialAddress);
-  const [errors, setErrors] = useState({});
-  const [formError, setFormError] = useState("");
-  const [placingOrder, setPlacingOrder] = useState(false);
-
-  function validate() {
-    const next = {};
-    Object.entries(address).forEach(([key, value]) => { if (!value.trim()) next[key] = "This field is required."; });
-    if (address.phone.trim() && !/^[6-9]\d{9}$/.test(address.phone.trim())) next.phone = "Enter a valid 10-digit phone number.";
-    if (address.pincode.trim() && !/^\d{6}$/.test(address.pincode.trim())) next.pincode = "Pincode must contain 6 digits.";
-    setErrors(next);
-    return Object.keys(next).length === 0;
-  }
-
-  function handleChange(event) {
-    setAddress((current) => ({ ...current, [event.target.name]: event.target.value }));
-    setErrors((current) => ({ ...current, [event.target.name]: "" }));
-  }
-
-  async function handleSubmit(event) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [changed, setChanged] = useState(false);
+  async function pay(event) {
     event.preventDefault();
-    setFormError("");
-    if (!validate()) return;
-    if (!cartItems.length) { setFormError("Your cart is empty."); return; }
-    setPlacingOrder(true);
+    if (busy) return;
+    const shippingAddress = Object.fromEntries(new FormData(event.currentTarget));
+    const items = cartItems.map(({ product, quantity }) => ({
+      id: product._id,
+      price: product.price,
+      quantity,
+    }));
+    setBusy(true);
+    setError("");
     try {
-      const response = await api.post("/orders/create-payment-order", { shippingAddress: address });
-      const paymentData = response.data;
-      const loaded = await loadRazorpay();
-      if (!loaded || !window.Razorpay) throw new Error("Could not load Razorpay Checkout. Check your connection and try again.");
-
+      await loadRazorpay();
+      const { data } = await api.post("/orders/create-payment-order", { shippingAddress, items });
+      const { shopKartOrderId, key, currency, amount, razorpayOrderId } = data;
       const checkout = new window.Razorpay({
-        key: paymentData.key,
-        amount: paymentData.amount,
-        currency: paymentData.currency,
+        key,
+        amount,
+        currency,
+        order_id: razorpayOrderId,
         name: "ShopKart",
-        description: "ShopKart order payment",
-        order_id: paymentData.razorpayOrderId,
-        prefill: { name: address.fullName, contact: address.phone },
-        theme: { color: "#c8f169" },
-        handler: async (paymentResponse) => {
-          setPlacingOrder(true);
+        description: "ShopKart test order",
+        prefill: { name: shippingAddress.fullName, contact: shippingAddress.phone, email: customer.email },
+        theme: { color: "#07353b" },
+        handler: async (response) => {
           try {
-            await api.post("/orders/verify-payment", {
-              shopKartOrderId: paymentData.shopKartOrderId,
-              razorpay_order_id: paymentResponse.razorpay_order_id,
-              razorpay_payment_id: paymentResponse.razorpay_payment_id,
-              razorpay_signature: paymentResponse.razorpay_signature
+            const { data } = await api.post("/orders/verify-payment", { ...response, shopKartOrderId });
+            navigate((data.order.status === "REVIEW" ? "/orders/" : "/order-success/") + shopKartOrderId, {
+              replace: true,
             });
-            clearCartState();
-            navigate(`/order-success/${paymentData.shopKartOrderId}`);
-          } catch (verificationError) {
-            setFormError(verificationError.response?.data?.message || "Payment could not be verified. Your cart has been kept. Please contact support before retrying.");
-            await refreshCart().catch(() => {});
-          } finally { setPlacingOrder(false); }
+            cart.reload();
+            saved.reload();
+          } catch {
+            navigate("/orders/" + shopKartOrderId, { replace: true, state: { unconfirmed: true } });
+          }
         },
-        modal: { ondismiss: () => setPlacingOrder(false) }
+        modal: {
+          ondismiss: () => {
+            setBusy(false);
+            setError(
+              "Checkout closed. Your cart is saved. If you completed payment, check My orders before trying again.",
+            );
+          },
+        },
       });
-      checkout.on("payment.failed", (failure) => {
-        setFormError(failure.error?.description || "Payment failed. Your cart has not been cleared. Please try again.");
-        setPlacingOrder(false);
-      });
+      checkout.on("payment.failed", () => setError("Payment failed. Your cart is saved."));
       checkout.open();
     } catch (error) {
-      setFormError(error.response?.data?.message || error.message || "Unable to start checkout. Please try again.");
-      setPlacingOrder(false);
+      if (error.response?.status === 409) setChanged(true);
+      setError(error.isAxiosError ? errorText(error) : error.message);
+      setBusy(false);
     }
   }
-
-  return <main className="store-page"><Navbar /><section className="page-shell checkout-shell">
-    <div className="page-title-row"><div><span className="eyebrow">ALMOST YOURS</span><h1>Checkout<span className="heading-period">.</span></h1><p className="muted">A few details, then you're all set.</p></div><Link to="/cart" className="secondary-button">← Back to cart</Link></div>
-    {cartLoading && <div className="state-panel"><span className="state-spinner" /><p>Loading your cart…</p></div>}
-    {!cartLoading && cartError && <div className="state-panel"><p className="error-copy">{cartError}</p><button className="primary-button" onClick={() => refreshCart().catch(() => {})}>Try again</button></div>}
-    {!cartLoading && !cartError && cartItems.length === 0 && <div className="empty-state"><h2>Your cart is empty.</h2><p>Add something you love before checking out.</p><Link to="/products" className="primary-button">Browse products</Link></div>}
-    {!cartLoading && !cartError && cartItems.length > 0 && <div className="checkout-layout"><form className="checkout-form panel-card" onSubmit={handleSubmit} noValidate><span className="eyebrow">DELIVERY DETAILS</span><h2>Where should we send it?</h2><div className="form-grid"><label className="field-full">Full name<input name="fullName" autoComplete="name" value={address.fullName} onChange={handleChange} />{errors.fullName && <small className="field-error">{errors.fullName}</small>}</label><label>Phone number<input name="phone" inputMode="numeric" autoComplete="tel" maxLength="10" value={address.phone} onChange={handleChange} />{errors.phone && <small className="field-error">{errors.phone}</small>}</label><label className="field-full">Address line<input name="addressLine1" autoComplete="street-address" value={address.addressLine1} onChange={handleChange} />{errors.addressLine1 && <small className="field-error">{errors.addressLine1}</small>}</label><label>City<input name="city" autoComplete="address-level2" value={address.city} onChange={handleChange} />{errors.city && <small className="field-error">{errors.city}</small>}</label><label>State<input name="state" autoComplete="address-level1" value={address.state} onChange={handleChange} />{errors.state && <small className="field-error">{errors.state}</small>}</label><label>Pincode<input name="pincode" inputMode="numeric" autoComplete="postal-code" maxLength="6" value={address.pincode} onChange={handleChange} />{errors.pincode && <small className="field-error">{errors.pincode}</small>}</label></div>{formError && <p className="message error">{formError}</p>}<button className="primary-button full-width" type="submit" disabled={placingOrder}>{placingOrder ? "Preparing secure payment…" : `Place order · ${money(subtotal)}`}</button><p className="secure-note">Payment is handled securely through Razorpay Test Mode.</p></form><aside className="order-summary checkout-summary"><span className="eyebrow">YOUR ORDER</span><h2>Order summary</h2><div className="checkout-lines">{cartItems.filter((item) => item.product).map(({ product, quantity }) => <div className="checkout-line" key={product._id}><img src={product.image} alt="" /><div><strong>{product.name}</strong><span>Qty {quantity}</span></div><b>{money(product.price * quantity)}</b></div>)}</div><div className="summary-line"><span>Total items</span><span>{cartCount}</span></div><div className="summary-line summary-total"><span>Total</span><strong>{money(subtotal)}</strong></div><p className="summary-note">Final price and stock are checked again before payment.</p></aside></div>}
-  </section></main>;
+  return (
+    <div className="wrap page">
+      <div className="heading">
+        <h1>Checkout</h1>
+        <Link className="text" to="/cart" onClick={cart.reload}>
+          Review cart
+        </Link>
+      </div>
+      {!cart.data ? (
+        <LoadState resource={cart} />
+      ) : !cartItems.length ? (
+        <Empty title="Your cart is empty" />
+      ) : (
+        <div className="split">
+          <form onSubmit={pay} className="panel block fields">
+            <h2>Delivery address</h2>
+            <fieldset className="address" disabled={busy}>
+              <label>
+                Full name
+                <input
+                  autoComplete="name"
+                  name="fullName"
+                  defaultValue={customer.fullName}
+                  required
+                  pattern=".*\S.*"
+                  maxLength={100}
+                />
+              </label>
+              <label>
+                Mobile number
+                <input
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel-national"
+                  defaultValue={customer.phone}
+                  pattern="[6-9][0-9]{9}"
+                  required
+                  maxLength={10}
+                  title="Enter a 10-digit Indian mobile number"
+                />
+              </label>
+              <label className="full">
+                House number, street and area
+                <input
+                  autoComplete="street-address"
+                  name="addressLine1"
+                  required
+                  pattern=".*\S.*"
+                  maxLength={200}
+                />
+              </label>
+              <label>
+                City
+                <input
+                  name="city"
+                  autoComplete="address-level2"
+                  required
+                  pattern=".*\S.*"
+                  maxLength={100}
+                />
+              </label>
+              <label>
+                State or union territory
+                <input
+                  name="state"
+                  autoComplete="address-level1"
+                  required
+                  pattern=".*\S.*"
+                  maxLength={100}
+                />
+              </label>
+              <label>
+                PIN code
+                <input
+                  name="pincode"
+                  autoComplete="postal-code"
+                  required
+                  inputMode="numeric"
+                  pattern="[1-9][0-9]{5}"
+                  maxLength={6}
+                  title="Enter a 6-digit PIN code"
+                />
+              </label>
+            </fieldset>
+            <p className="note">
+              <Icon>lock</Icon>Razorpay test mode. No real payment will be taken.
+            </p>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+            {changed ? (
+              <Link className="btn primary" to="/cart" onClick={cart.reload}>
+                Review updated cart
+              </Link>
+            ) : (
+              <button disabled={busy} className="btn primary">
+                {busy ? "Waiting for payment…" : "Pay " + money(subtotal)}
+              </button>
+            )}
+          </form>
+          <Summary checkout />
+        </div>
+      )}
+    </div>
+  );
 }

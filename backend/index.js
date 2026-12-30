@@ -1,39 +1,65 @@
-const dns = require("dns");
-dns.setServers(["8.8.8.8"]);
-
-require("dotenv").config();
+require("dotenv").config({ quiet: true });
 
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-
-const customerRoutes = require("./routes/customer.routes");
-const productRoutes = require("./routes/product.routes");
-const wishlistRoutes = require("./routes/wishlist.routes");
-const cartRoutes = require("./routes/cart.routes");
-const orderRoutes = require("./routes/order.routes");
-
 const app = express();
-const port = process.env.PORT || 5000;
 
-app.use(cors({ origin: process.env.FRONTEND_URL || "http://localhost:5173", credentials: true }));
-app.use(express.json());
+const allowed = new Set(
+  (process.env.FRONTEND_URL || "http://localhost:5173").split(",").map((url) => url.trim()),
+);
+if (process.env.NODE_ENV !== "production") {
+  allowed.add("http://127.0.0.1:5173");
+  allowed.add("http://localhost:4173");
+  allowed.add("http://127.0.0.1:4173");
+}
+app.disable("x-powered-by");
+app.use(cors({ origin: Array.from(allowed), credentials: true }));
+app.use((req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  if (req.headers.origin && !allowed.has(req.headers.origin) && req.method !== "GET") {
+    return res.status(403).json({ success: false, message: "Untrusted storefront origin." });
+  }
+  next();
+});
+app.use(express.json({ limit: "32kb" }));
 app.use(cookieParser());
-
-app.get("/health", (_req, res) => res.status(200).json({ success: true, message: "ShopKart API is running" }));
-app.use("/customers", customerRoutes);
-app.use("/products", productRoutes);
-app.use("/wishlist", wishlistRoutes);
-app.use("/cart", cartRoutes);
-app.use("/orders", orderRoutes);
-
-mongoose.connect(process.env.MONGO_URI)
-    .then(() => {
-        console.log("MongoDB connected");
-        app.listen(port, () => console.log(`Server running on port ${port}`));
-    })
-    .catch((error) => {
-        console.error("MongoDB connection error:", error.message);
-        process.exitCode = 1;
+app.get("/health", (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res
+    .status(connected ? 200 : 503)
+    .json({ success: connected, message: connected ? "ShopKart API is running" : "Database unavailable" });
+});
+app.use("/customers", require("./routes/customer.routes"));
+app.use("/products", require("./routes/product.routes"));
+app.use("/wishlist", require("./routes/wishlist.routes"));
+app.use("/cart", require("./routes/cart.routes"));
+app.use("/orders", require("./routes/order.routes"));
+app.use((req, res) => res.status(404).json({ success: false, message: "Endpoint not found." }));
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.status === 413 ? 413 : error.status === 400 ? 400 : 500;
+  if (status === 500) console.error("Request failed", req.method, req.path, error.name);
+  res
+    .status(status)
+    .json({
+      success: false,
+      message: status === 500 ? "Service unavailable. Please try again." : "Invalid request body.",
     });
+});
+
+async function start() {
+  if (!process.env.MONGO_URI || !process.env.JWT_SECRET) throw new Error("Missing configuration");
+  await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10000 });
+  const port = process.env.PORT || 5000;
+  return app.listen(port, () => console.log("ShopKart API listening on port " + port));
+}
+
+if (require.main === module) {
+  start().catch((error) => {
+    console.error("Check MONGO_URI, database access and JWT_SECRET.", error.code || error.name);
+    process.exitCode = 1;
+  });
+}
+module.exports = app;

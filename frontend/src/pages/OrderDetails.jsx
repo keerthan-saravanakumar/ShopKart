@@ -1,26 +1,128 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import Navbar from "../components/Navbar";
-import api from "../services/api";
+import { Link, useLocation, useParams } from "react-router-dom";
+import { useState } from "react";
+import api, { useResource, errorText } from "../services/api";
+import { Icon, Photo, LoadState, money } from "../components/UI";
+import { useCart } from "../context/CartContext";
+import { Status, date } from "./Orders";
 
-const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-
-export default function OrderDetails() {
+export default function OrderDetails({ confirmation = false }) {
   const { id } = useParams();
-  const [order, setOrder] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { state } = useLocation();
+  const { cart, saved } = useCart();
+  const url = "/orders/" + encodeURIComponent(id);
+  const result = useResource(url);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const fetchOrder = useCallback(async () => {
-    setLoading(true); setError("");
-    try { const response = await api.get(`/orders/${id}`); setOrder(response.data.order); }
-    catch (requestError) { setError(requestError.response?.data?.message || "Unable to load this order."); }
-    finally { setLoading(false); }
-  }, [id]);
-  useEffect(() => { fetchOrder(); }, [fetchOrder]);
-
-  return <main className="store-page"><Navbar /><section className="page-shell"><div className="page-title-row"><div><span className="eyebrow">ORDER DETAILS</span><h1>Your order<span className="heading-period">.</span></h1></div><Link to="/orders" className="secondary-button">← My orders</Link></div>
-    {loading && <div className="state-panel"><span className="state-spinner" /><p>Loading order…</p></div>}
-    {error && <div className="state-panel"><p className="error-copy">{error}</p><button className="primary-button" onClick={fetchOrder}>Try again</button></div>}
-    {!loading && !error && order && <div className="order-detail-layout"><article className="panel-card"><div className="order-card-top"><div><span className="eyebrow">ORDER #{order._id}</span><p className="order-date">Placed {new Date(order.createdAt).toLocaleString("en-IN")}</p></div><span className={`order-status ${order.status === "PLACED" ? "status-good" : ""}`}>{order.status.replaceAll("_", " ")}</span></div><h2>Items in this order</h2>{order.items.map((item, index) => <div className="order-mini-item detail-item" key={`${item.product}-${index}`}><img src={item.image} alt="" /><span>{item.name}<small>Quantity: {item.quantity}</small></span><strong>{money(item.price * item.quantity)}</strong></div>)}<div className="summary-line summary-total"><span>Order total</span><strong>{money(order.totalAmount)}</strong></div><p className="summary-note">Payment status: <strong>{order.paymentStatus}</strong></p></article><aside className="panel-card shipping-card"><span className="eyebrow">DELIVERY TO</span><h2>{order.shippingAddress.fullName}</h2><p>{order.shippingAddress.addressLine1}<br />{order.shippingAddress.city}, {order.shippingAddress.state} {order.shippingAddress.pincode}</p><p>{order.shippingAddress.phone}</p></aside></div>}
-  </section></main>;
+  const order = result.data?.order;
+  async function check() {
+    setError("");
+    setBusy(true);
+    try {
+      const { data } = await api.post(url + "/check-payment");
+      result.update(data);
+      cart.reload();
+      saved.reload();
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const address = order?.shippingAddress;
+  const success = confirmation && order?.paymentStatus === "PAID" && order.status !== "REVIEW";
+  return (
+    <div className="wrap page">
+      <Link className="back" to="/orders">
+        <Icon>chevron_left</Icon>My orders
+      </Link>
+      {!order ? (
+        <LoadState resource={result} />
+      ) : (
+        <>
+          {success && (
+            <div className="success">
+              <Icon>check_circle</Icon>
+              <div>
+                <h1>Order confirmed</h1>
+                <p>Your test payment was successful.</p>
+              </div>
+            </div>
+          )}
+          {!success && <h1>Order details</h1>}
+          <div className="split">
+            <div className="panel">
+              <div className="block">
+                <Status order={order} />
+                <p>
+                  {date(order.createdAt)} · Order #{order._id}
+                </p>
+                {order.status === "REVIEW" && (
+                  <p className="attention">
+                    Payment received, but stock changed before confirmation. This order needs manual review.
+                    Do not pay again.
+                  </p>
+                )}
+                {order.paymentStatus === "PENDING" && (
+                  <>
+                    <p>
+                      {state?.unconfirmed ? "We couldn’t verify this payment. " : ""}If you completed
+                      payment, check its status before trying again.
+                    </p>
+                    <button className="btn dark" disabled={busy} onClick={check}>
+                      {busy ? "Checking…" : "Check payment status"}
+                    </button>
+                    {error && (
+                      <p role="alert" className="error">
+                        {error}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+              {order.items.map((item, i) => (
+                <div className="line" key={i}>
+                  <div className="photo">
+                    <Photo product={item} />
+                  </div>
+                  <div>
+                    <h2>
+                      <Link to={"/products/" + item.product}>{item.name}</Link>
+                    </h2>
+                    <p>
+                      Qty {item.quantity} × {money(item.price)}
+                    </p>
+                  </div>
+                  <strong>{money(item.quantity * item.price)}</strong>
+                </div>
+              ))}
+            </div>
+            <aside className="panel block summary">
+              <h2>Delivery address</h2>
+              <div>
+                <strong>{address.fullName}</strong>
+                <p>
+                  {address.addressLine1}
+                  <br />
+                  {address.city}, {address.state} {address.pincode}
+                  <br />
+                  {address.phone}
+                </p>
+              </div>
+              <div className="spread">
+                <span>Payment</span>
+                <strong>{order.paymentStatus}</strong>
+              </div>
+              <div className="spread total">
+                <strong>Total</strong>
+                <strong>{money(order.totalAmount)}</strong>
+              </div>
+              <Link className="btn primary" to="/products">
+                Continue shopping
+              </Link>
+            </aside>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }

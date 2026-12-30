@@ -1,11 +1,11 @@
 const express = require("express");
 
 const {
-    registerCustomer,
-    loginCustomer,
-    getMyProfile,
-    logoutCustomer,
-    changePassword
+  registerCustomer,
+  loginCustomer,
+  getMyProfile,
+  logoutCustomer,
+  changePassword,
 } = require("../controllers/customer.controller");
 
 const authMiddleware = require("../middlewares/auth.middleware");
@@ -18,7 +18,7 @@ router.post("/login", loginCustomer);
 
 router.get("/me", authMiddleware, getMyProfile);
 
-router.post("/logout", authMiddleware, logoutCustomer);
+router.post("/logout", logoutCustomer);
 
 router.patch("/change-password", authMiddleware, changePassword);
 

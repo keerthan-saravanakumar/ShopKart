@@ -1,62 +1,197 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import Navbar from "../components/Navbar";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import ProductCard from "../components/ProductCard";
-import SearchBar from "../components/SearchBar";
-import api from "../services/api";
+import { Icon, LoadState, Empty, money } from "../components/UI";
+import { useResource } from "../services/api";
+
+const offers = [
+  {
+    category: "Audio",
+    label: "Wireless audio",
+    title: "Turn up the sound",
+    image: "hero",
+    color: "#ffcd9e",
+    action: "Shop audio",
+  },
+  {
+    category: "Fashion",
+    label: "Everyday fashion",
+    title: "Step into style",
+    image: "fashion",
+    color: "#aec5a6",
+    action: "Shop fashion",
+  },
+  {
+    category: "Home & Kitchen",
+    label: "Home & kitchen",
+    title: "Refresh your space",
+    image: "homeBanner",
+    color: "#b0cfe2",
+    action: "Shop home",
+  },
+];
+function Banner({ products }) {
+  const slides = offers.filter((offer) =>
+    products.some((item) => item.category === offer.category && item.stock > 0),
+  );
+  const [index, setIndex] = useState(0);
+  if (!slides.length) return null;
+  const active = index % slides.length;
+  const slide = slides[active];
+  const prices = products
+    .filter((item) => item.category === slide.category && item.stock > 0)
+    .map((item) => item.price);
+  return (
+    <section className="banner" aria-label="Featured categories" style={{ backgroundColor: slide.color }}>
+      <img src={"/media/" + slide.image + ".webp"} fetchPriority="high" alt="" />
+      <div className="offer" aria-live="polite">
+        <span>{slide.label}</span>
+        <h2>{slide.title}</h2>
+        <p>
+          Starting at <strong>{money(Math.min(...prices))}</strong>
+        </p>
+        <Link className="btn dark" to={"/products?category=" + encodeURIComponent(slide.category)}>
+          {slide.action}
+          <Icon>arrow_forward</Icon>
+        </Link>
+      </div>
+      {slides.length > 1 && (
+        <>
+          <button
+            className="prev"
+            aria-label="Previous banner"
+            onClick={() => setIndex((active + slides.length - 1) % slides.length)}
+          >
+            <Icon>chevron_left</Icon>
+          </button>
+          <button
+            className="next"
+            aria-label="Next banner"
+            onClick={() => setIndex((active + 1) % slides.length)}
+          >
+            <Icon>chevron_right</Icon>
+          </button>
+          <div className="dots">
+            {slides.map(({ category }, i) => (
+              <button
+                key={category}
+                aria-label={"Show " + category}
+                aria-pressed={active === i}
+                onClick={() => setIndex(i)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 export default function Products() {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("");
-
-  const fetchProducts = useCallback(async () => {
-    try {
-      setLoading(true); setError("");
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (category) params.category = category;
-      const response = await api.get("/products", { params });
-      setProducts(response.data.products || []);
-    } catch (requestError) {
-      setError(requestError.response?.data?.message || "Something went wrong while loading products.");
-    } finally { setLoading(false); }
-  }, [search, category]);
-
-  useEffect(() => { fetchProducts(); }, [fetchProducts]);
-
+  const [params, setParams] = useSearchParams();
+  const search = params.get("search") || "";
+  const sort = params.get("sort") || "";
+  const category = params.get("category") || "";
+  const available = params.get("available") === "1";
+  const result = useResource("/products?" + params);
+  const { products = [], count } = result.data || {};
+  const [categories, setCategories] = useState([]);
+  const activeLink = useRef(null);
+  // Keep the category strip mounted during filtering so its scroll position is stable.
+  useEffect(() => {
+    if (result.data) setCategories(result.data.categories);
+  }, [result.data]);
+  useEffect(() => {
+    activeLink.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [category, categories.length]);
+  function filter(key, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next);
+  }
+  const filtered = category || search || available || sort;
   return (
-    <main className="store-page">
-      <Navbar />
-      <section className="store-hero">
-        <div className="store-hero-copy">
-          <span className="eyebrow">THE EVERYDAY EDIT</span>
-          <h1>Good stuff.<br /><em>Great finds.</em></h1>
-          <p>Little upgrades, big favourites. Find the things worth making room for.</p>
-          <a href="#catalog" className="hero-cta">Explore the collection <span>↘</span></a>
+    <>
+      <div className="nav-strip">
+        <nav className="wrap categories" aria-label="Product categories">
+          <Link
+            to="/products"
+            ref={!category ? activeLink : null}
+            aria-current={!category ? "page" : undefined}
+          >
+            <Icon>menu</Icon>All products
+          </Link>
+          {categories.map((name) => (
+            <Link
+              key={name}
+              ref={category === name ? activeLink : null}
+              aria-current={category === name ? "page" : undefined}
+              to={"/products?category=" + encodeURIComponent(name)}
+            >
+              {name}
+            </Link>
+          ))}
+        </nav>
+      </div>
+      <div className="wrap catalogue">
+        {!filtered && <Banner products={products} />}
+        <div className="toolbar">
+          <h1>
+            {search
+              ? "Results for “" + search + "”" + (category ? " in " + category : "")
+              : category || "All products"}{" "}
+            {count !== undefined && (
+              <small aria-live="polite">
+                {count} {count === 1 ? "item" : "items"}
+              </small>
+            )}
+          </h1>
+          <div className="filters">
+            {filtered && (
+              <Link className="text" to="/products">
+                Clear all
+              </Link>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={available}
+                onChange={() => filter("available", available ? "" : "1")}
+              />
+              In stock only
+            </label>
+            <label className="sort">
+              <span>Sort by</span>
+              <select
+                aria-label="Sort by"
+                value={sort}
+                onChange={(event) => filter("sort", event.target.value)}
+              >
+                <option value="">Featured</option>
+                <option value="price_asc">Price low to high</option>
+                <option value="price_desc">Price high to low</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <div className="hero-art" aria-label="ShopKart collection">
-          <div className="hero-art-top">NEW SEASON / NO. 01</div>
-          <div className="hero-art-sticker">FIND<br />YOUR<br /><b>FAVOURITE.</b></div>
-          <div className="hero-art-bottom"><span>CURATED FOR YOU</span><span>EST. 2026</span></div>
-        </div>
-      </section>
-
-      <section id="catalog" className="products-content">
-        <div className="section-heading-row">
-          <div><span className="eyebrow">THE SHOPKART EDIT</span><h2>Shop all products<span className="heading-period">.</span></h2></div>
-          <p className="section-note">Good things, picked for everyday living.</p>
-        </div>
-        <SearchBar search={search} onSearchChange={setSearch} category={category} onCategoryChange={setCategory} />
-        {!loading && !error && <p className="result-count">{products.length} {products.length === 1 ? "product" : "products"} to explore</p>}
-        {loading && <div className="state-panel"><span className="state-spinner" /> <p>Finding your next favourite…</p></div>}
-        {error && <div className="state-panel"><p className="error-copy">{error}</p><button className="secondary-button" onClick={fetchProducts}>Try again</button></div>}
-        {!loading && !error && products.length === 0 && <div className="state-panel"><h3>No matches this time.</h3><p>Try another search or choose a different category.</p></div>}
-        {!loading && !error && products.length > 0 && <div className="products-grid">{products.map((product) => <ProductCard key={product._id} product={product} />)}</div>}
-      </section>
-      <footer className="site-footer"><Link to="/products" className="brand">SHOP<span>KART</span><i>.</i></Link><p>Thoughtful finds for everyday life.</p><span>© 2026 SHOPKART</span></footer>
-    </main>
+        {!result.data ? (
+          <LoadState resource={result} />
+        ) : products.length ? (
+          <div className="grid">
+            {products.map((product, index) => (
+              <ProductCard key={product._id} product={product} index={index} />
+            ))}
+          </div>
+        ) : (
+          <Empty
+            title={filtered ? "No products found" : "No products available"}
+            action={filtered ? "Clear filters" : "Browse products"}
+          >
+            {filtered ? "Try a different search or remove a filter." : "Check back for new arrivals."}
+          </Empty>
+        )}
+      </div>
+    </>
   );
 }

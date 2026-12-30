@@ -1,40 +1,38 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import api from "../services/api";
+import { Link, NavLink } from "react-router-dom";
 import { useCart } from "../context/CartContext";
+import { Icon } from "./UI";
+import SearchBar from "./SearchBar";
 
 export default function Navbar() {
-  const navigate = useNavigate();
-  const { cartCount, clearCartState } = useCart();
-
-  async function handleLogout() {
-    try {
-      await api.post("/customers/logout");
-    } catch {
-      // Clear the local session view even if the cookie has already expired.
-    } finally {
-      clearCartState();
-      navigate("/login");
-    }
-  }
-
+  const { customer, cartCount } = useCart();
   return (
-    <>
-      <div className="announcement-bar">GOOD FINDS. BETTER PRICES. EVERY DAY.</div>
-      <header className="navbar">
-        <Link to="/products" className="brand" aria-label="ShopKart home">SHOP<span>KART</span><i>.</i></Link>
-        <nav className="navbar-links" aria-label="Main navigation">
-          <NavLink to="/home">Home</NavLink>
-          <NavLink to="/products">Shop all</NavLink>
-          <NavLink to="/wishlist">Wishlist</NavLink>
-          <NavLink to="/orders">My orders</NavLink>
+    <header>
+      <div className="wrap masthead">
+        <Link className="brand" to="/products">
+          <img src="/media/bag.png" alt="" />
+          ShopKart
+        </Link>
+        <SearchBar />
+        <nav aria-label="Account and shopping">
+          <NavLink to={customer ? "/home" : "/login"} aria-label={customer ? "My account" : "Sign in"}>
+            <Icon>person</Icon>
+            <span>{customer ? customer.fullName.split(" ")[0] : "Sign in"}</span>
+          </NavLink>
+          <NavLink to="/orders" aria-label="My orders">
+            <Icon>inventory_2</Icon>
+            <span>Orders</span>
+          </NavLink>
+          <NavLink to="/wishlist" aria-label="Wishlist">
+            <Icon>favorite</Icon>
+            <span>Wishlist</span>
+          </NavLink>
+          <NavLink to="/cart" aria-label={"Cart, " + cartCount + " items"}>
+            <Icon>shopping_cart</Icon>
+            <span>Cart</span>
+            {cartCount > 0 && <b>{cartCount}</b>}
+          </NavLink>
         </nav>
-        <div className="navbar-actions">
-          <Link className="cart-nav-link" to="/cart" aria-label={`Cart, ${cartCount} items`}>
-            <span className="cart-symbol">▢</span><span>Cart</span><b>{cartCount}</b>
-          </Link>
-          <button className="logout-button" onClick={handleLogout}>Log out</button>
-        </div>
-      </header>
-    </>
+      </div>
+    </header>
   );
 }

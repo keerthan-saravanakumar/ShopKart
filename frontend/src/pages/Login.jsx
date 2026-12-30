@@ -1,22 +1,105 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import api from "../services/api";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
+import api, { errorText } from "../services/api";
+import { Password } from "../components/UI";
 
-export default function Login() {
+export default function Login({ register = false }) {
+  const { state } = useLocation();
   const navigate = useNavigate();
-  const { refreshCart } = useCart();
-  const [form, setForm] = useState({ email: "", password: "" });
+  const { checking, customer, signIn } = useCart();
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  function handleChange(event) { setForm({ ...form, [event.target.name]: event.target.value }); }
-  async function handleSubmit(event) {
-    event.preventDefault(); setError("");
-    if (!form.email.trim() || !form.password) { setError("Enter your email and password."); return; }
-    setSubmitting(true);
-    try { await api.post("/customers/login", form); await refreshCart().catch(() => {}); navigate("/home"); }
-    catch { setError("Invalid Credentials"); }
-    finally { setSubmitting(false); }
+  const title = register ? "Create account" : "Sign in";
+  const from = state?.from;
+  const destination = /^\/(products|wishlist|cart|checkout|orders|order-success|home)([/?]|$)/.test(from)
+    ? from
+    : "/home";
+  if (customer && !busy) return <Navigate to={destination} replace />;
+  async function submit(event) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    setError("");
+    setBusy(true);
+    try {
+      if (register) {
+        await api.post("/customers/register", values);
+        navigate("/login", { replace: true, state: { ...state, registered: values.email } });
+      } else {
+        await signIn(values, state?.intent);
+        navigate(destination, { replace: true });
+      }
+    } catch (error) {
+      setError(errorText(error));
+      setBusy(false);
+    }
   }
-  return <main className="auth-layout"><section className="auth-copy"><Link to="/products" className="brand auth-brand">SHOP<span>KART</span><i>.</i></Link><span className="eyebrow">GOOD TO SEE YOU AGAIN</span><h1>Your next<br /><em>great find</em><br />is waiting.</h1><p>Sign in to pick up where you left off, save favourites and keep your cart close.</p><div className="auth-side-note">THE EVERYDAY EDIT <span>✳</span> MADE FOR YOU</div></section><section className="auth-card-wrap"><div className="auth-card"><span className="eyebrow">YOUR ACCOUNT</span><h2>Welcome back.</h2><p className="muted">Use your ShopKart details to sign in.</p><form onSubmit={handleSubmit}><label>Email address<input name="email" type="email" autoComplete="email" value={form.email} onChange={handleChange} required /></label><label>Password<input name="password" type="password" autoComplete="current-password" value={form.password} onChange={handleChange} required /></label>{error && <p className="message error">{error}</p>}<button className="primary-button full-width" disabled={submitting}>{submitting ? "Signing in…" : "Sign in →"}</button></form><p className="switch-copy">New around here? <Link to="/register">Create an account</Link></p></div></section></main>;
+  return (
+    <div className="wrap auth">
+      <div className="panel block">
+        <h1>{title}</h1>
+        {!register && state?.registered && (
+          <p className="positive">Account created. Sign in to continue.</p>
+        )}
+        {!register && state?.intent && (
+          <p>
+            Sign in to{" "}
+            {state.intent.kind === "cart"
+              ? "add this item to your cart"
+              : "save this item to your wishlist"}
+            .
+          </p>
+        )}
+        <form className="fields" onSubmit={submit}>
+          {register && (
+            <label>
+              Full name
+              <input required name="fullName" maxLength={100} autoComplete="name" pattern=".*\S.*" />
+            </label>
+          )}
+          <label>
+            Email address
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              defaultValue={register ? "" : state?.registered}
+              required
+              maxLength={254}
+            />
+          </label>
+          {register && (
+            <label>
+              Mobile number
+              <input
+                type="tel"
+                name="phone"
+                autoComplete="tel-national"
+                placeholder="10-digit Indian mobile number"
+                pattern="[6-9][0-9]{9}"
+                title="Enter a 10-digit Indian mobile number"
+                required
+                maxLength={10}
+              />
+            </label>
+          )}
+          <Password create={register} />
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn primary" disabled={busy || checking}>
+            {busy ? "Please wait…" : title}
+          </button>
+        </form>
+        <p className="switch">
+          {register ? "Already have an account?" : "New to ShopKart?"}{" "}
+          <Link className="text" to={register ? "/login" : "/register"} state={state}>
+            {register ? "Sign in" : "Create account"}
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
 }

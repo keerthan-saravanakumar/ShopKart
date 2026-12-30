@@ -1,147 +1,72 @@
 const mongoose = require("mongoose");
 const Product = require("../models/product.model");
 
-// CREATE PRODUCT
-const createProduct = async (req, res) => {
-    try {
-        const { name, description, price, category, image, stock } = req.body;
+async function createProduct(req, res) {
+  const key = process.env.PRODUCT_WRITE_KEY;
+  if ((key && req.get("X-Product-Key") !== key) || (!key && process.env.NODE_ENV === "production")) {
+    return res.status(403).json({ success: false, message: "Product write access required." });
+  }
+  const { name, description, price, category, image, stock } = req.body || {};
+  const validText = (value, max) => typeof value === "string" && value.trim() && value.length <= max;
+  if (
+    !validText(name, 180) ||
+    !validText(description, 4000) ||
+    !validText(category, 64) ||
+    !validText(image, 2048) ||
+    !/^(https?:\/\/|\/(?!\/))/i.test(image)
+  ) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Enter a name, description, category and image URL." });
+  }
+  if (
+    !Number.isFinite(price) ||
+    price < 1 ||
+    price > 99999999 ||
+    Number(price.toFixed(2)) !== price ||
+    !Number.isSafeInteger(stock) ||
+    stock < 0
+  ) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Use a price in rupees (minimum ₹1) and whole units of stock." });
+  }
+  const product = await Product.create({ name, description, price, category, image, stock });
+  res.status(201).json({ success: true, product });
+}
 
-        if (!name || !description || !category || !image) {
-            return res.status(400).json({
-                success: false,
-                message: "All fields are required"
-            });
-        }
+async function getAllProducts(req, res) {
+  const { search = "", category = "", sort = "", available } = req.query;
+  if ([search, category, sort].some((value) => typeof value !== "string" || value.length > 180)) {
+    return res.status(400).json({ success: false, message: "Invalid product filters." });
+  }
+  const filter = {};
+  if (search.trim()) {
+    const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(escaped, "i");
+    filter.$or = [{ name: pattern }, { category: pattern }];
+  }
+  if (category) filter.category = category;
+  if (available === "1") filter.stock = { $gt: 0 };
+  const order =
+    sort === "price_asc"
+      ? { price: 1, _id: 1 }
+      : sort === "price_desc"
+        ? { price: -1, _id: 1 }
+        : { _id: 1 };
+  const [products, categories] = await Promise.all([
+    Product.find(filter).select("name price category image stock").sort(order).lean(),
+    Product.distinct("category"),
+  ]);
+  res.json({ success: true, count: products.length, products, categories: categories.sort() });
+}
 
-        if (price === undefined || price === null || typeof price !== "number" || price <= 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Price must be greater than 0"
-            });
-        }
+async function getProductById(req, res) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id))
+    return res.status(400).json({ success: false, message: "Invalid product ID." });
+  const product = await Product.findById(req.params.id).lean();
+  if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+  res.json({ success: true, product });
+}
 
-        if (stock === undefined || stock === null || typeof stock !== "number" || stock < 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Stock cannot be negative"
-            });
-        }
-
-        const product = await Product.create({
-            name,
-            description,
-            price,
-            category,
-            image,
-            stock
-        });
-
-        return res.status(201).json({
-            success: true,
-            product
-        });
-
-    } catch (error) {
-        console.error("Product creation failed:", error);
-
-        if (error.name === "ValidationError") {
-            return res.status(400).json({
-                success: false,
-                message: error.message
-            });
-        }
-
-        return res.status(500).json({
-            success: false,
-            message: "Server error"
-        });
-    }
-};
-
-
-// GET ALL PRODUCTS (with search & category filtering + bonus sorting)
-const getAllProducts = async (req, res) => {
-    try {
-        const { search, category, sort } = req.query;
-
-        const query = {};
-
-        if (search) {
-            query.name = { $regex: search, $options: "i" };
-        }
-
-        if (category) {
-            query.category = category;
-        }
-
-        let sortOption = {};
-
-        if (sort === "price_asc") {
-            sortOption.price = 1;
-        } else if (sort === "price_desc") {
-            sortOption.price = -1;
-        }
-
-        const products = await Product.find(query)
-            .select("name price category image stock")
-            .sort(sortOption);
-
-        return res.status(200).json({
-            success: true,
-            count: products.length,
-            products
-        });
-
-    } catch (error) {
-        console.error("Fetching products failed:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Server error"
-        });
-    }
-};
-
-
-// GET SINGLE PRODUCT
-const getProductById = async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid product ID"
-            });
-        }
-
-        const product = await Product.findById(id);
-
-        if (!product) {
-            return res.status(404).json({
-                success: false,
-                message: "Product not found"
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            product
-        });
-
-    } catch (error) {
-        console.error("Fetching product failed:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Server error"
-        });
-    }
-};
-
-
-module.exports = {
-    createProduct,
-    getAllProducts,
-    getProductById
-};
+module.exports = { createProduct, getAllProducts, getProductById };

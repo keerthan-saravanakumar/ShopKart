@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "echo \"No automated tests configured\""
+    "local": "node scripts/local.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [],
   "author": "",

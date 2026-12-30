@@ -2,95 +2,75 @@ const mongoose = require("mongoose");
 const Customer = require("../models/customer.model");
 const Product = require("../models/product.model");
 
-const populatedCart = async (customerId) => {
-    const customer = await Customer.findById(customerId).populate({
-        path: "cart.product",
-        select: "name description price category image stock"
-    });
-    return (customer?.cart || [])
-        .filter((item) => item.product)
-        .map((item) => ({ product: item.product, quantity: item.quantity }));
-};
+async function getCart(req, res) {
+  const customer = await Customer.findById(req.user._id)
+    .select("cart")
+    .populate("cart.product", "name price category image stock")
+    .lean();
+  const cart = customer.cart.filter((item) => item.product);
+  res.json({ success: true, cart });
+}
 
-const getCart = async (req, res) => {
-    try {
-        const cart = await populatedCart(req.user._id);
-        return res.status(200).json({ success: true, cart });
-    } catch (error) {
-        console.error("Fetching cart failed:", error);
-        return res.status(500).json({ success: false, message: "Unable to load your cart" });
+async function mutateCart(req, res) {
+  const product = req.params.productId;
+  const _id = req.user._id;
+  if (!mongoose.isObjectIdOrHexString(product)) {
+    return res.status(400).json({ success: false, message: "Invalid product ID." });
+  }
+  if (req.method === "DELETE") {
+    const result = await Customer.updateOne(
+      { _id, "cart.product": product },
+      { $pull: { cart: { product } } },
+    );
+    if (!result.matchedCount)
+      return res.status(404).json({ success: false, message: "Item already removed." });
+    return getCart(req, res);
+  }
+
+  const item = await Product.findById(product).select("stock");
+  if (!item) return res.status(404).json({ success: false, message: "Product no longer available." });
+  const quantity = req.method === "PATCH" ? req.body?.quantity : 1;
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > item.stock) {
+    return res
+      .status(400)
+      .json({
+        success: false,
+        message: item.stock ? "Choose a whole quantity between 1 and " + item.stock + "." : "Out of stock.",
+      });
+  }
+  if (req.method === "PATCH") {
+    const result = await Customer.updateOne(
+      { _id, "cart.product": product },
+      { $set: { "cart.$.quantity": quantity } },
+    );
+    if (!result.matchedCount)
+      return res.status(404).json({ success: false, message: "Item no longer in cart." });
+  } else {
+    // A conditional insert keeps simultaneous adds from creating duplicate rows.
+    const inserted = await Customer.updateOne(
+      { _id, "cart.product": { $ne: product } },
+      { $push: { cart: { product, quantity } } },
+    );
+    if (!inserted.matchedCount) {
+      const incremented = await Customer.updateOne(
+        {
+          _id,
+          cart: { $elemMatch: { product, quantity: { $lt: item.stock } } },
+        },
+        { $inc: { "cart.$.quantity": 1 } },
+      );
+      if (!incremented.matchedCount)
+        return res
+          .status(400)
+          .json({ success: false, message: "Only " + item.stock + " available. Review your cart." });
     }
+  }
+  return getCart(req, res);
+}
+
+module.exports = {
+  getCart,
+  addToCart: mutateCart,
+  updateCartQuantity: mutateCart,
+  removeFromCart: mutateCart,
 };
-
-const addToCart = async (req, res) => {
-    try {
-        const { productId } = req.params;
-        if (!mongoose.Types.ObjectId.isValid(productId)) {
-            return res.status(400).json({ success: false, message: "Invalid product ID" });
-        }
-        const product = await Product.findById(productId);
-        if (!product) return res.status(404).json({ success: false, message: "Product not found" });
-        if (product.stock < 1) return res.status(400).json({ success: false, message: "This product is out of stock" });
-
-        const customer = await Customer.findById(req.user._id);
-        const item = customer.cart.find((entry) => entry.product.toString() === productId);
-        const nextQuantity = item ? item.quantity + 1 : 1;
-        if (nextQuantity > product.stock) {
-            return res.status(400).json({ success: false, message: `Only ${product.stock} units are available` });
-        }
-        if (item) item.quantity = nextQuantity;
-        else customer.cart.push({ product: product._id, quantity: 1 });
-        await customer.save();
-        return res.status(200).json({ success: true, message: "Cart updated", cart: await populatedCart(customer._id) });
-    } catch (error) {
-        console.error("Adding to cart failed:", error);
-        return res.status(500).json({ success: false, message: "Unable to update your cart" });
-    }
-};
-
-const updateCartQuantity = async (req, res) => {
-    try {
-        const { productId } = req.params;
-        const { quantity } = req.body;
-        if (!mongoose.Types.ObjectId.isValid(productId)) {
-            return res.status(400).json({ success: false, message: "Invalid product ID" });
-        }
-        if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1) {
-            return res.status(400).json({ success: false, message: "Quantity must be a whole number of at least 1" });
-        }
-        const product = await Product.findById(productId);
-        if (!product) return res.status(404).json({ success: false, message: "Product not found" });
-        if (quantity > product.stock) {
-            return res.status(400).json({ success: false, message: `Only ${product.stock} units are available` });
-        }
-        const customer = await Customer.findById(req.user._id);
-        const item = customer.cart.find((entry) => entry.product.toString() === productId);
-        if (!item) return res.status(404).json({ success: false, message: "Product is not in your cart" });
-        item.quantity = quantity;
-        await customer.save();
-        return res.status(200).json({ success: true, message: "Cart quantity updated", cart: await populatedCart(customer._id) });
-    } catch (error) {
-        console.error("Updating cart failed:", error);
-        return res.status(500).json({ success: false, message: "Unable to update your cart" });
-    }
-};
-
-const removeFromCart = async (req, res) => {
-    try {
-        const { productId } = req.params;
-        if (!mongoose.Types.ObjectId.isValid(productId)) {
-            return res.status(400).json({ success: false, message: "Invalid product ID" });
-        }
-        const customer = await Customer.findById(req.user._id);
-        const index = customer.cart.findIndex((entry) => entry.product.toString() === productId);
-        if (index === -1) return res.status(404).json({ success: false, message: "Product is not in your cart" });
-        customer.cart.splice(index, 1);
-        await customer.save();
-        return res.status(200).json({ success: true, message: "Product removed from cart", cart: await populatedCart(customer._id) });
-    } catch (error) {
-        console.error("Removing from cart failed:", error);
-        return res.status(500).json({ success: false, message: "Unable to update your cart" });
-    }
-};
-
-module.exports = { getCart, addToCart, updateCartQuantity, removeFromCart };
